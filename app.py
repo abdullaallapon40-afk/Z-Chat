@@ -13,7 +13,11 @@ app.secret_key = os.environ.get("SECRET_KEY", "temporary-local-key")
 app.permanent_session_lifetime = timedelta(days=365)
 app.config["MAX_CONTENT_LENGTH"] = 3 * 1024 * 1024
 
-socketio = SocketIO(app, cors_allowed_origins="*")
+socketio = SocketIO(
+    app,
+    cors_allowed_origins="*",
+    async_mode="threading"
+)
 
 DB = "zchat.db"
 UPLOAD_FOLDER = "static/uploads"

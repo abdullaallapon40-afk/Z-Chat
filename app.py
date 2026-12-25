@@ -28,10 +28,12 @@ ALLOWED_EXTENSIONS = {"png", "jpg", "jpeg", "gif", "webp"}
 
 FAVICON = '<link rel="icon" type="image/jpeg" href="/static/logo.jpg">'
 
+
 def get_db():
     conn = sqlite3.connect(DB)
     conn.row_factory = sqlite3.Row
     return conn
+
 
 def init_db():
     conn = get_db()
@@ -54,10 +56,9 @@ def init_db():
         )
     """)
 
-    # পুরোনো Database-এ নতুন Profile কলাম যোগ করবে
     columns = [
-        row["name"] for row in
-        conn.execute("PRAGMA table_info(users)").fetchall()
+        row["name"]
+        for row in conn.execute("PRAGMA table_info(users)").fetchall()
     ]
 
     if "display_name" not in columns:
@@ -78,15 +79,21 @@ def init_db():
     conn.commit()
     conn.close()
 
+
 init_db()
+
 
 def allowed_file(filename):
     return (
-        "." in filename and
-        filename.rsplit(".", 1)[1].lower() in ALLOWED_EXTENSIONS
+        "." in filename
+        and filename.rsplit(".", 1)[1].lower() in ALLOWED_EXTENSIONS
     )
 
+
 def get_user(username):
+    if not username:
+        return None
+
     conn = get_db()
     user = conn.execute(
         "SELECT * FROM users WHERE username=?",
@@ -95,9 +102,11 @@ def get_user(username):
     conn.close()
     return user
 
+
 def photo_url(user):
     if user and user["photo"]:
         return url_for("static", filename="uploads/" + user["photo"])
+
     return url_for("static", filename="logo.jpg")
 
 
@@ -153,6 +162,7 @@ a{color:#67e8f9;text-decoration:none}
 </html>
 """
 
+
 REGISTER = """
 <!DOCTYPE html>
 <html>
@@ -205,6 +215,7 @@ a{color:#67e8f9;text-decoration:none}
 </html>
 """
 
+
 PROFILE = """
 <!DOCTYPE html>
 <html>
@@ -250,35 +261,30 @@ a{color:#67e8f9;text-decoration:none}
 <div class="card">
 <img src="/static/logo.jpg" class="logo">
 <h2>MY PROFILE</h2>
-
 <img src="{{photo}}" class="avatar">
-
 <p>@{{user.username}}</p>
-
 {% if error %}<p class="error">{{error}}</p>{% endif %}
 {% if success %}<p class="success">{{success}}</p>{% endif %}
-
 <form method="POST" enctype="multipart/form-data">
 <label>Display Name</label>
-<input name="display_name" value="{{user.display_name or user.username}}"
-placeholder="Your Name" maxlength="40" required>
-
+<input name="display_name"
+ value="{{user.display_name or user.username}}"
+ placeholder="Your Name" maxlength="40" required>
 <label>Profile Picture</label>
-<input type="file" name="photo" accept="image/png,image/jpeg,image/gif,image/webp">
+<input type="file" name="photo"
+ accept="image/png,image/jpeg,image/gif,image/webp">
 <p class="small">JPG, PNG, GIF or WEBP. Maximum 3 MB.</p>
-
 <label>Bio</label>
 <textarea name="bio" maxlength="250"
-placeholder="Write something about yourself...">{{user.bio or ''}}</textarea>
-
+ placeholder="Write something about yourself...">{{user.bio or ''}}</textarea>
 <button type="submit">SAVE PROFILE</button>
 </form>
-
 <p><a href="/chat">← Back to Chat</a></p>
 </div>
 </body>
 </html>
 """
+
 
 CHAT = """
 <!DOCTYPE html>
@@ -390,68 +396,98 @@ button{
 </div>
 
 <script>
-const socket=io();
-const me={{me.username|tojson}};
-let currentUser=null;
+const socket = io();
+const me = {{ me.username|tojson }};
+let currentUser = null;
 
-socket.on("connect",()=>{
- socket.emit("join_chat",{username:me});
+socket.on("connect", () => {
+    socket.emit("join_chat", {username: me});
 });
 
-document.querySelectorAll(".user").forEach(element=>{
- element.addEventListener("click",()=>{
-  openChat(element.dataset.username,element);
- });
+socket.on("connect_error", (error) => {
+    console.error("Socket connection error:", error);
 });
 
-function openChat(username,element){
- currentUser=username;
- document.getElementById("chatTitle").innerText=username;
- document.querySelectorAll(".user").forEach(x=>x.classList.remove("active"));
- element.classList.add("active");
- document.getElementById("messages").innerHTML="";
- socket.emit("load_messages",{other:username});
+document.querySelectorAll(".user").forEach(element => {
+    element.addEventListener("click", () => {
+        openChat(element.dataset.username, element);
+    });
+});
+
+function openChat(username, element) {
+    currentUser = username;
+    document.getElementById("chatTitle").innerText = username;
+
+    document.querySelectorAll(".user").forEach(x => {
+        x.classList.remove("active");
+    });
+
+    element.classList.add("active");
+    document.getElementById("messages").innerHTML = "";
+
+    socket.emit("load_messages", {other: username});
 }
 
-socket.on("chat_history",data=>{
- const box=document.getElementById("messages");
- box.innerHTML="";
- data.forEach(showMessage);
- box.scrollTop=box.scrollHeight;
+socket.on("chat_history", data => {
+    const box = document.getElementById("messages");
+    box.innerHTML = "";
+
+    data.forEach(showMessage);
+    box.scrollTop = box.scrollHeight;
 });
 
-function showMessage(m){
- const box=document.getElementById("messages");
- const div=document.createElement("div");
- div.className="msg "+(m.sender===me?"mine":"theirs");
- div.textContent=m.sender+": "+m.message;
- box.appendChild(div);
- box.scrollTop=box.scrollHeight;
+function showMessage(m) {
+    const box = document.getElementById("messages");
+    const div = document.createElement("div");
+
+    div.className = "msg " + (m.sender === me ? "mine" : "theirs");
+    div.textContent = m.sender + ": " + m.message;
+
+    box.appendChild(div);
+    box.scrollTop = box.scrollHeight;
 }
 
-function sendMessage(e){
- e.preventDefault();
- const input=document.getElementById("messageInput");
- const message=input.value.trim();
- if(!message||!currentUser)return;
- socket.emit("send_message",{receiver:currentUser,message:message});
- input.value="";
+function sendMessage(e) {
+    e.preventDefault();
+
+    const input = document.getElementById("messageInput");
+    const message = input.value.trim();
+
+    if (!message || !currentUser) {
+        return;
+    }
+
+    if (!socket.connected) {
+        alert("Chat server is not connected. Please refresh.");
+        return;
+    }
+
+    socket.emit("send_message", {
+        receiver: currentUser,
+        message: message
+    });
+
+    input.value = "";
 }
 
-socket.on("new_message",m=>{
- if(currentUser===m.sender||currentUser===m.receiver){
-  showMessage(m);
- }
+socket.on("new_message", m => {
+    if (currentUser === m.sender || currentUser === m.receiver) {
+        showMessage(m);
+    }
 });
 
-socket.on("user_status",data=>{
- const el=document.getElementById("status-"+data.username);
- if(el)el.textContent=data.online?"Online":"Offline";
+socket.on("user_status", data => {
+    const el = document.getElementById("status-" + data.username);
+
+    if (el) {
+        el.textContent = data.online ? "Online" : "Offline";
+    }
 });
 </script>
 </body>
 </html>
 """
+
 
 @app.route("/")
 def home():
@@ -459,7 +495,8 @@ def home():
         return redirect("/chat")
     return redirect("/login")
 
-@app.route("/register", methods=["GET","POST"])
+
+@app.route("/register", methods=["GET", "POST"])
 def register():
     error = None
 
@@ -471,21 +508,24 @@ def register():
             error = "Username needs 3 characters and password 4 characters."
         else:
             conn = get_db()
+
             try:
                 conn.execute(
                     "INSERT INTO users(username,password,display_name) VALUES(?,?,?)",
-                    (username,generate_password_hash(password),username)
+                    (username, generate_password_hash(password), username)
                 )
                 conn.commit()
                 conn.close()
                 return redirect("/login")
+
             except sqlite3.IntegrityError:
                 conn.close()
                 error = "Username already exists."
 
-    return render_template_string(REGISTER,error=error)
+    return render_template_string(REGISTER, error=error)
 
-@app.route("/login", methods=["GET","POST"])
+
+@app.route("/login", methods=["GET", "POST"])
 def login():
     error = None
 
@@ -495,47 +535,58 @@ def login():
 
         conn = get_db()
         user = conn.execute(
-            "SELECT * FROM users WHERE username=?",(username,)
+            "SELECT * FROM users WHERE username=?",
+            (username,)
         ).fetchone()
         conn.close()
 
-        if user and check_password_hash(user["password"],password):
+        if user and check_password_hash(user["password"], password):
             session.permanent = True
             session["username"] = username
             return redirect("/chat")
 
         error = "Wrong username or password."
 
-    return render_template_string(LOGIN,error=error)
+    return render_template_string(LOGIN, error=error)
 
-@app.route("/profile", methods=["GET","POST"])
+
+@app.route("/profile", methods=["GET", "POST"])
 def profile():
     username = session.get("username")
 
     if not username:
         return redirect("/login")
 
+    user = get_user(username)
+
+    if not user:
+        session.clear()
+        return redirect("/login")
+
     error = None
     success = None
 
     if request.method == "POST":
-        display_name = request.form.get("display_name","").strip()
-        bio = request.form.get("bio","").strip()
+        display_name = request.form.get("display_name", "").strip()
+        bio = request.form.get("bio", "").strip()
         photo = request.files.get("photo")
         new_photo = None
 
         if not display_name or len(display_name) > 40:
             error = "Name must be between 1 and 40 characters."
+
         elif len(bio) > 250:
             error = "Bio must be 250 characters or less."
+
         else:
             if photo and photo.filename:
                 if not allowed_file(photo.filename):
                     error = "Please choose JPG, PNG, GIF or WEBP."
+
                 else:
-                    ext = photo.filename.rsplit(".",1)[1].lower()
+                    ext = photo.filename.rsplit(".", 1)[1].lower()
                     filename = secure_filename(str(uuid.uuid4()) + "." + ext)
-                    photo.save(os.path.join(UPLOAD_FOLDER,filename))
+                    photo.save(os.path.join(UPLOAD_FOLDER, filename))
                     new_photo = filename
 
             if not error:
@@ -546,19 +597,20 @@ def profile():
                         UPDATE users
                         SET display_name=?,bio=?,photo=?
                         WHERE username=?
-                    """,(display_name,bio,new_photo,username))
+                    """, (display_name, bio, new_photo, username))
+
                 else:
                     conn.execute("""
                         UPDATE users
                         SET display_name=?,bio=?
                         WHERE username=?
-                    """,(display_name,bio,username))
+                    """, (display_name, bio, username))
 
                 conn.commit()
                 conn.close()
-                success = "Profile updated successfully!"
 
-    user = get_user(username)
+                success = "Profile updated successfully!"
+                user = get_user(username)
 
     return render_template_string(
         PROFILE,
@@ -567,6 +619,7 @@ def profile():
         error=error,
         success=success
     )
+
 
 @app.route("/chat")
 def chat():
@@ -577,14 +630,22 @@ def chat():
 
     me = get_user(username)
 
+    # Database-এ user না থাকলে session মুছে Login-এ পাঠাবে
+    if not me:
+        session.clear()
+        return redirect("/login")
+
     conn = get_db()
+
     rows = conn.execute(
         "SELECT * FROM users WHERE username!=? ORDER BY username",
         (username,)
     ).fetchall()
+
     conn.close()
 
     users = []
+
     for u in rows:
         item = dict(u)
         item["photo_url"] = photo_url(u)
@@ -597,67 +658,97 @@ def chat():
         my_photo=photo_url(me)
     )
 
+
 @app.route("/logout")
 def logout():
     session.clear()
     return redirect("/login")
 
+
 @socketio.on("join_chat")
 def on_join(data):
-    username = data.get("username")
+    username = session.get("username")
 
-    if not username or username != session.get("username"):
+    if not username or not isinstance(data, dict):
+        return
+
+    if data.get("username") != username:
         return
 
     active_sessions[request.sid] = username
     join_room(username)
 
-    emit("user_status",{
-        "username":username,
-        "online":True
-    },broadcast=True)
+    emit(
+        "user_status",
+        {"username": username, "online": True},
+        broadcast=True
+    )
+
 
 @socketio.on("disconnect")
 def on_disconnect():
-    username = active_sessions.pop(request.sid,None)
+    username = active_sessions.pop(request.sid, None)
 
     if username and username not in active_sessions.values():
-        emit("user_status",{
-            "username":username,
-            "online":False
-        },broadcast=True)
+        emit(
+            "user_status",
+            {"username": username, "online": False},
+            broadcast=True
+        )
+
 
 @socketio.on("load_messages")
 def load_messages(data):
     username = session.get("username")
+
+    if not username or not isinstance(data, dict):
+        return
+
     other = data.get("other")
 
-    if not username or not other:
+    if not other or not isinstance(other, str):
         return
 
     conn = get_db()
+
     rows = conn.execute("""
         SELECT sender,receiver,message FROM messages
         WHERE (sender=? AND receiver=?)
         OR (sender=? AND receiver=?)
         ORDER BY id
-    """,(username,other,other,username)).fetchall()
+    """, (username, other, other, username)).fetchall()
+
     conn.close()
 
-    emit("chat_history",[dict(row) for row in rows])
+    emit("chat_history", [dict(row) for row in rows])
+
 
 @socketio.on("send_message")
 def send_message(data):
     sender = session.get("username")
-    receiver = data.get("receiver")
-    message = data.get("message","").strip()
 
-    if not sender or not receiver or not message:
+    if not sender or not isinstance(data, dict):
+        return
+
+    receiver = data.get("receiver")
+    message = data.get("message", "")
+
+    if not isinstance(receiver, str) or not isinstance(message, str):
+        return
+
+    message = message.strip()
+
+    if not receiver or not message or len(message) > 5000:
+        return
+
+    if receiver == sender:
         return
 
     conn = get_db()
+
     exists = conn.execute(
-        "SELECT id FROM users WHERE username=?",(receiver,)
+        "SELECT id FROM users WHERE username=?",
+        (receiver,)
     ).fetchone()
 
     if not exists:
@@ -666,25 +757,28 @@ def send_message(data):
 
     conn.execute(
         "INSERT INTO messages(sender,receiver,message) VALUES(?,?,?)",
-        (sender,receiver,message)
+        (sender, receiver, message)
     )
+
     conn.commit()
     conn.close()
 
     payload = {
-        "sender":sender,
-        "receiver":receiver,
-        "message":message
+        "sender": sender,
+        "receiver": receiver,
+        "message": message
     }
 
-    emit("new_message",payload,to=sender)
-    emit("new_message",payload,to=receiver)
+    emit("new_message", payload, to=sender)
+    emit("new_message", payload, to=receiver)
+
 
 if __name__ == "__main__":
     print("Z Chat server starting...")
+
     socketio.run(
-    app,
-    host="0.0.0.0",
-    port=int(os.environ.get("PORT", 5000)),
-    debug=False
-)
+        app,
+        host="0.0.0.0",
+        port=int(os.environ.get("PORT", 5000)),
+        debug=False
+    )

@@ -293,8 +293,7 @@ CHAT = """<!doctype html><html><head><title>Z Chat</title>""" + FAVICON + """
 .context-menu button{display:block;width:100%;padding:10px;text-align:left;background:transparent;color:white;font-size:12px;font-weight:normal}
 .context-menu button:hover{background:#51369a}.user-label{min-width:0;overflow-wrap:anywhere}
 .chat{display:flex;flex-direction:column;min-width:0}.chat-title{padding:13px;background:#171131;border-bottom:1px solid #ffffff15;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
-.actions{display:flex;gap:5px;flex-wrap:wrap}.actions button,.tabs button{font-size:11px;padding:8px 9px}.danger{background:#9f3455!important}.muted{background:#51466f!important}
-.messages{flex:1;padding:18px;overflow-y:auto;display:flex;flex-direction:column;gap:10px}.msg{max-width:75%;padding:11px 14px;border-radius:14px;background:#292044;overflow-wrap:anywhere}.mine{align-self:flex-end;background:#6941c6}.theirs{align-self:flex-start}
+.actions{display:none!important}.messages{flex:1;padding:18px;overflow-y:auto;display:flex;flex-direction:column;gap:10px}.msg{max-width:75%;padding:11px 14px;border-radius:14px;background:#292044;overflow-wrap:anywhere}.mine{align-self:flex-end;background:#6941c6}.theirs{align-self:flex-start}
 .send{display:flex;padding:12px;background:#171131;gap:8px}.send input{flex:1;min-width:0;padding:13px;border:1px solid #555;border-radius:10px;background:#ffffff10;color:white;font-size:15px}
 button{border:0;border-radius:9px;background:linear-gradient(90deg,#8b5cf6,#06b6d4);color:white;font-weight:bold;cursor:pointer}
 .my-avatar{width:90px;height:90px;border-radius:50%;object-fit:cover}.small{font-size:12px;color:#aaa}.tabs{display:flex;gap:5px;margin:10px 0}.tabs button{flex:1}

@@ -86,11 +86,19 @@ def init_db():
             hidden INTEGER NOT NULL DEFAULT 0,
             pinned INTEGER NOT NULL DEFAULT 0,
             muted INTEGER NOT NULL DEFAULT 0,
+            favorite INTEGER NOT NULL DEFAULT 0,
+            unread INTEGER NOT NULL DEFAULT 0,
             clear_before_id BIGINT NOT NULL DEFAULT 0,
             PRIMARY KEY(owner, other_user)
         )""")
         con.execute("ALTER TABLE chat_preferences ADD COLUMN IF NOT EXISTS pinned INTEGER NOT NULL DEFAULT 0")
         con.execute("ALTER TABLE chat_preferences ADD COLUMN IF NOT EXISTS muted INTEGER NOT NULL DEFAULT 0")
+        con.execute("ALTER TABLE chat_preferences ADD COLUMN IF NOT EXISTS favorite INTEGER NOT NULL DEFAULT 0")
+        con.execute("ALTER TABLE chat_preferences ADD COLUMN IF NOT EXISTS unread INTEGER NOT NULL DEFAULT 0")
+        con.execute("""CREATE TABLE IF NOT EXISTS chat_lists(
+            id BIGSERIAL PRIMARY KEY, owner TEXT NOT NULL, list_name TEXT NOT NULL,
+            other_user TEXT NOT NULL, UNIQUE(owner,list_name,other_user)
+        )""")
         con.execute("""CREATE TABLE IF NOT EXISTS user_reports(
             id BIGSERIAL PRIMARY KEY, reporter TEXT NOT NULL, reported_user TEXT NOT NULL,
             reason TEXT NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
@@ -122,13 +130,19 @@ def init_db():
             hidden INTEGER NOT NULL DEFAULT 0,
             pinned INTEGER NOT NULL DEFAULT 0,
             muted INTEGER NOT NULL DEFAULT 0,
+            favorite INTEGER NOT NULL DEFAULT 0,
+            unread INTEGER NOT NULL DEFAULT 0,
             clear_before_id INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY(owner, other_user)
         )""")
         pref_cols = {r["name"] for r in con.execute("PRAGMA table_info(chat_preferences)").fetchall()}
-        for name in ("pinned", "muted"):
+        for name in ("pinned", "muted", "favorite", "unread"):
             if name not in pref_cols:
                 con.execute(f"ALTER TABLE chat_preferences ADD COLUMN {name} INTEGER NOT NULL DEFAULT 0")
+        con.execute("""CREATE TABLE IF NOT EXISTS chat_lists(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT NOT NULL, list_name TEXT NOT NULL,
+            other_user TEXT NOT NULL, UNIQUE(owner,list_name,other_user)
+        )""")
         con.execute("""CREATE TABLE IF NOT EXISTS user_reports(
             id INTEGER PRIMARY KEY AUTOINCREMENT, reporter TEXT NOT NULL, reported_user TEXT NOT NULL,
             reason TEXT NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
@@ -156,7 +170,11 @@ def get_user(username):
 
 def photo_url(user):
     if user and user["photo"]:
-        return url_for("static", filename="uploads/" + user["photo"])
+        saved_photo = user["photo"]
+        # Cloudinary URLs are stored directly; older local filenames still work.
+        if saved_photo.startswith("https://") or saved_photo.startswith("http://"):
+            return saved_photo
+        return url_for("static", filename="uploads/" + saved_photo)
     return url_for("static", filename="logo.jpg")
 
 
@@ -268,8 +286,12 @@ CHAT = """<!doctype html><html><head><title>Z Chat</title>""" + FAVICON + """
 .brand{display:flex;align-items:center;gap:10px;font-size:21px;font-weight:bold}.brand img{width:42px;height:42px;object-fit:contain;border-radius:9px}
 .header a{color:#67e8f9;text-decoration:none;margin-left:12px}.layout{display:grid;grid-template-columns:270px 1fr 210px;height:calc(100vh - 66px)}
 .sidebar,.profile{background:#120e2b;padding:14px;overflow:auto}.sidebar{border-right:1px solid #ffffff15}.profile{border-left:1px solid #ffffff15;text-align:center}
-.user{padding:10px;margin:7px 0;background:#ffffff0d;border-radius:10px;cursor:pointer;display:flex;align-items:center;gap:9px}
+.user{position:relative;padding:10px;margin:7px 0;background:#ffffff0d;border-radius:10px;cursor:pointer;display:flex;align-items:center;gap:9px}
 .user:hover,.user.active{background:#51369a}.user img{width:38px;height:38px;border-radius:50%;object-fit:cover}.status{color:#4ade80;font-size:11px}
+.user-menu-button{margin-left:auto;flex:0 0 30px;width:30px;height:30px;background:transparent;color:#ddd;font-size:21px;padding:0;border-radius:7px}
+.user-menu-button:hover{background:#ffffff20}.context-menu{position:absolute;z-index:20;right:5px;top:42px;min-width:190px;padding:6px;background:#211a3b;border:1px solid #ffffff30;border-radius:10px;box-shadow:0 8px 24px #0009}
+.context-menu button{display:block;width:100%;padding:10px;text-align:left;background:transparent;color:white;font-size:12px;font-weight:normal}
+.context-menu button:hover{background:#51369a}.user-label{min-width:0;overflow-wrap:anywhere}
 .chat{display:flex;flex-direction:column;min-width:0}.chat-title{padding:13px;background:#171131;border-bottom:1px solid #ffffff15;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
 .actions{display:flex;gap:5px;flex-wrap:wrap}.actions button,.tabs button{font-size:11px;padding:8px 9px}.danger{background:#9f3455!important}.muted{background:#51466f!important}
 .messages{flex:1;padding:18px;overflow-y:auto;display:flex;flex-direction:column;gap:10px}.msg{max-width:75%;padding:11px 14px;border-radius:14px;background:#292044;overflow-wrap:anywhere}.mine{align-self:flex-end;background:#6941c6}.theirs{align-self:flex-start}
@@ -299,13 +321,38 @@ function showTab(tab){
   if(!list||!list.length){root.innerHTML='<div class="notice">No users found.</div>';return;}
   list.forEach(u=>{const el=document.createElement('div');el.className='user';el.dataset.username=u.username;el.dataset.display=u.display_name||u.username;
    const img=document.createElement('img');img.src=u.photo_url;const info=document.createElement('div');const name=document.createElement('div');name.textContent=u.display_name||u.username;
-   const status=document.createElement('div');status.className='status';status.textContent=(u.pinned?'📌 Pinned · ':'')+(u.muted?'🔕 Muted · ':'')+(u.online?'Online':'Offline');info.append(name,status);el.append(img,info);
-   el.addEventListener('click',()=>openChat(u.username,el));root.appendChild(el);
+   const status=document.createElement('div');status.className='status';status.textContent=(u.pinned?'📌 ':'')+(u.favorite?'❤️ ':'')+(u.unread?'● Unread · ':'')+(u.muted?'🔕 Muted · ':'')+(u.online?'Online':'Offline');info.className='user-label';info.append(name,status);el.append(img,info);
+   el.addEventListener('click',()=>openChat(u.username,el));
+   const menuBtn=document.createElement('button');menuBtn.type='button';menuBtn.className='user-menu-button';menuBtn.textContent='⋮';menuBtn.title='User options';
+   menuBtn.addEventListener('click',ev=>{ev.stopPropagation();showUserMenu(ev,u,el);});el.append(menuBtn);root.appendChild(el);
   });
  }).catch(err=>{console.error(err);root.innerHTML='<div class="notice">Could not load users. Refresh.</div>';});
 }
+function showUserMenu(ev,u,el){
+ document.querySelectorAll('.context-menu').forEach(x=>x.remove());
+ const menu=document.createElement('div');menu.className='context-menu';
+ const entries=[
+  ['Archive Chat','archive'],[u.muted?'Unmute notifications':'Mute notifications','mute'],
+  [u.pinned?'Unpin chat':'Pin chat','pin'],['Mark as unread','unread'],
+  [u.favorite?'Remove from favourites':'Add to favourites','favorite'],
+  ['Add to List','list'],['Block / Unblock','block'],['Clear chat','clear']
+ ];
+ entries.forEach(([label,action])=>{const b=document.createElement('button');b.type='button';b.textContent=label;
+  b.addEventListener('click',e=>{e.stopPropagation();menu.remove();runUserMenuAction(action,u.username,el);});menu.appendChild(b);});
+ el.appendChild(menu);
+}
+function runUserMenuAction(action,username,el){
+ if(action==='clear'){currentUser=username;chatAction('clear');return;}
+ if(action==='list'){const listName=prompt('Enter a list name (a new list will be created if needed):');if(!listName||!listName.trim())return;
+  fetch('/api/lists/add',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({other:username,list_name:listName.trim()})})
+   .then(r=>r.json()).then(d=>{if(!d.ok){alert(d.error||'Could not add to list');return;}alert('Added to list: '+d.list_name);});return;}
+ const apiAction=action;
+ fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({other:username,action:apiAction})})
+  .then(r=>r.json()).then(d=>{if(!d.ok){alert(d.error||'Action failed');return;}showTab(activeTab);});
+}
 function openChat(username,el){
- currentUser=username;document.getElementById('chatTitle').textContent=el.dataset.display||username;
+ currentUser=username;fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({other:username,action:'read'})});
+ document.getElementById('chatTitle').textContent=el.dataset.display||username;
  document.querySelectorAll('.user').forEach(x=>x.classList.remove('active'));el.classList.add('active');
  document.getElementById('chatActions').hidden=false;document.getElementById('messages').innerHTML='';
  fetch('/api/state/'+encodeURIComponent(username)).then(r=>r.json()).then(s=>{
@@ -422,9 +469,35 @@ def profile():
             if "." not in photo.filename or photo.filename.rsplit(".", 1)[1].lower() not in ALLOWED_EXTENSIONS:
                 error = "Please choose JPG, PNG, GIF or WEBP."
             else:
-                ext = photo.filename.rsplit(".", 1)[1].lower()
-                new_photo = secure_filename(str(uuid.uuid4()) + "." + ext)
-                photo.save(os.path.join(UPLOAD_FOLDER, new_photo))
+                cloud_name = os.environ.get("CLOUDINARY_CLOUD_NAME", "").strip()
+                cloud_key = os.environ.get("CLOUDINARY_API_KEY", "").strip()
+                cloud_secret = os.environ.get("CLOUDINARY_API_SECRET", "").strip()
+                if cloud_name and cloud_key and cloud_secret:
+                    try:
+                        import cloudinary
+                        import cloudinary.uploader
+                        cloudinary.config(cloud_name=cloud_name, api_key=cloud_key,
+                                          api_secret=cloud_secret, secure=True)
+                        uploaded = cloudinary.uploader.upload(
+                            photo,
+                            folder="z-chat/profile-pictures",
+                            public_id="user_" + secure_filename(username),
+                            overwrite=True,
+                            resource_type="image"
+                        )
+                        new_photo = uploaded.get("secure_url")
+                        if not new_photo:
+                            error = "Image upload failed. Please try again."
+                    except Exception as exc:
+                        app.logger.exception("Cloudinary profile image upload failed")
+                        error = "Profile picture upload failed. Check Cloudinary settings and try again."
+                else:
+                    # Local development fallback. On Render, configure Cloudinary env vars
+                    # so uploaded pictures survive restarts and redeploys.
+                    ext = photo.filename.rsplit(".", 1)[1].lower()
+                    local_name = secure_filename(str(uuid.uuid4()) + "." + ext)
+                    photo.save(os.path.join(UPLOAD_FOLDER, local_name))
+                    new_photo = local_name
         if not error:
             con = get_db()
             if new_photo:
@@ -467,20 +540,56 @@ def api_chats():
     if not get_user(owner):
         return jsonify(error="Please log in."), 401
     con = get_db()
-    rows = con.execute("""SELECT u.username,u.display_name,u.photo,p.archived,p.hidden,p.pinned,p.muted
+    rows = con.execute("""SELECT u.username,u.display_name,u.photo,p.archived,p.hidden,p.pinned,p.muted,p.favorite,p.unread
         FROM users u LEFT JOIN chat_preferences p ON p.owner=? AND p.other_user=u.username
         WHERE u.username<>? ORDER BY COALESCE(p.pinned,0) DESC, u.username""", (owner, owner)).fetchall()
     active, archived = [], []
     online_users = set(active_sessions.values())
     for row in rows:
         item = {"username": row["username"], "display_name": row["display_name"] or row["username"],
-                "photo_url": url_for("static", filename="uploads/" + row["photo"]) if row["photo"] else url_for("static", filename="logo.jpg"),
-                "online": row["username"] in online_users, "pinned": bool(row["pinned"]), "muted": bool(row["muted"])}
+                "photo_url": photo_url(row),
+                "online": row["username"] in online_users, "pinned": bool(row["pinned"]), "muted": bool(row["muted"]),
+                "favorite": bool(row["favorite"]), "unread": bool(row["unread"])}
         if row["hidden"]:
             continue
         (archived if row["archived"] else active).append(item)
     con.close()
     return jsonify(active=active, archived=archived)
+
+
+@app.route("/api/lists/add", methods=["POST"])
+def api_add_to_list():
+    owner = session.get("username")
+    if not owner or not get_user(owner):
+        return jsonify(ok=False, error="Please log in."), 401
+    data = request.get_json(silent=True) or {}
+    other, list_name = data.get("other"), data.get("list_name", "")
+    if not isinstance(other, str) or other == owner or not get_user(other):
+        return jsonify(ok=False, error="Invalid user."), 400
+    if not isinstance(list_name, str) or not list_name.strip() or len(list_name.strip()) > 40:
+        return jsonify(ok=False, error="List name must be 1-40 characters."), 400
+    list_name = list_name.strip()
+    con = get_db()
+    if USE_POSTGRES:
+        con.execute("INSERT INTO chat_lists(owner,list_name,other_user) VALUES(?,?,?) ON CONFLICT(owner,list_name,other_user) DO NOTHING",
+                    (owner, list_name, other))
+    else:
+        con.execute("INSERT OR IGNORE INTO chat_lists(owner,list_name,other_user) VALUES(?,?,?)",
+                    (owner, list_name, other))
+    con.commit()
+    con.close()
+    return jsonify(ok=True, list_name=list_name)
+
+
+@app.route("/api/lists")
+def api_lists():
+    owner = session.get("username")
+    if not owner or not get_user(owner):
+        return jsonify(error="Please log in."), 401
+    con = get_db()
+    rows = con.execute("SELECT DISTINCT list_name FROM chat_lists WHERE owner=? ORDER BY list_name", (owner,)).fetchall()
+    con.close()
+    return jsonify(lists=[r["list_name"] for r in rows])
 
 
 @app.route("/api/state/<other>")
@@ -526,6 +635,12 @@ def api_action():
         con.execute("UPDATE chat_preferences SET pinned=? WHERE owner=? AND other_user=?", (0 if p["pinned"] else 1, owner, other))
     elif action == "mute":
         con.execute("UPDATE chat_preferences SET muted=? WHERE owner=? AND other_user=?", (0 if p["muted"] else 1, owner, other))
+    elif action == "favorite":
+        con.execute("UPDATE chat_preferences SET favorite=? WHERE owner=? AND other_user=?", (0 if p["favorite"] else 1, owner, other))
+    elif action == "unread":
+        con.execute("UPDATE chat_preferences SET unread=1 WHERE owner=? AND other_user=?", (owner, other))
+    elif action == "read":
+        con.execute("UPDATE chat_preferences SET unread=0 WHERE owner=? AND other_user=?", (owner, other))
     elif action == "report":
         reason = data.get("reason", "")
         if not isinstance(reason, str) or not reason.strip():

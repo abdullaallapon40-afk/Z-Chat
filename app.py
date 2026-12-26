@@ -191,12 +191,56 @@ PROFILE = """<!doctype html><html><head><title>My Profile - Z Chat</title>""" + 
 input,textarea{width:100%;padding:13px;margin:9px 0;border:1px solid #555;border-radius:10px;background:#ffffff12;color:white;font-size:15px}
 textarea{height:100px}button{width:100%;padding:14px;margin-top:12px;border:0;border-radius:10px;background:linear-gradient(90deg,#8b5cf6,#06b6d4);color:white;font-weight:bold}
 a{color:#67e8f9;text-decoration:none}.small{color:#aaa;font-size:13px}.error{color:#fb7185}.success{color:#4ade80}
+.share{background:linear-gradient(90deg,#059669,#06b6d4)}
 </style></head><body><div class="card"><img src="/static/logo.jpg" class="logo"><h2>MY PROFILE</h2><img src="{{photo}}" class="avatar"><p>@{{user.username}}</p>
 {% if error %}<p class="error">{{error}}</p>{% endif %}{% if success %}<p class="success">{{success}}</p>{% endif %}
 <form method="POST" enctype="multipart/form-data"><label>Display Name</label><input name="display_name" value="{{user.display_name or user.username}}" maxlength="40" required>
 <label>Profile Picture</label><input type="file" name="photo" accept="image/png,image/jpeg,image/gif,image/webp"><p class="small">Maximum 3 MB.</p>
 <label>Bio</label><textarea name="bio" maxlength="250">{{user.bio or ''}}</textarea><button>SAVE PROFILE</button></form>
-<p><a href="/chat">← Back to Chat</a></p></div></body></html>"""
+<button class="share" type="button" onclick="shareProfile()">SHARE PROFILE</button>
+<p class="small" id="shareStatus"></p>
+<p><a href="{{public_path}}" target="_blank">View Public Profile</a></p>
+<p><a href="/chat">← Back to Chat</a></p></div>
+<script>
+async function shareProfile(){
+ const link=window.location.origin+{{public_path|tojson}};
+ const status=document.getElementById('shareStatus');
+ try{
+  if(navigator.share){await navigator.share({title:'{{user.display_name or user.username}} - Z Chat',text:'Check out my Z Chat profile',url:link});}
+  else if(navigator.clipboard && window.isSecureContext){await navigator.clipboard.writeText(link);status.textContent='Profile link copied!';}
+  else{window.prompt('Copy your profile link:',link);}
+ }catch(e){if(e.name!=='AbortError')status.textContent='Could not share. Please copy the profile link manually.';}
+}
+</script></body></html>"""
+
+PUBLIC_PROFILE = """<!doctype html><html><head><title>{{user.display_name or user.username}} - Z Chat</title>""" + FAVICON + """
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta property="og:title" content="{{user.display_name or user.username}} - Z Chat">
+<meta property="og:description" content="{{user.bio or 'Connect with me on Z Chat.'}}">
+<meta property="og:image" content="{{absolute_photo}}">
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;padding:20px;background:linear-gradient(135deg,#09051b,#17103c);color:white;font-family:Arial;display:grid;place-items:center}
+.card{width:100%;max-width:430px;padding:30px;background:#ffffff10;border:1px solid #ffffff25;border-radius:22px;text-align:center}
+.logo{width:55px;height:55px;object-fit:contain}.avatar{width:135px;height:135px;border-radius:50%;object-fit:cover;border:3px solid #9b7bff;margin:18px}
+h1{color:#c4b5fd}.bio{color:#ddd;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5}
+button{width:100%;padding:14px;margin-top:12px;border:0;border-radius:10px;background:linear-gradient(90deg,#8b5cf6,#06b6d4);color:white;font-weight:bold;cursor:pointer}
+a{color:#67e8f9;text-decoration:none}.small{color:#aaa;font-size:13px}
+</style></head><body><main class="card">
+<img src="/static/logo.jpg" class="logo"><h1>Z CHAT</h1>
+<img src="{{photo}}" class="avatar"><h2>{{user.display_name or user.username}}</h2>
+<p class="small">@{{user.username}}</p><p class="bio">{{user.bio or 'No bio yet.'}}</p>
+<button onclick="sharePublicProfile()">SHARE PROFILE</button><p id="status" class="small"></p>
+<p><a href="/register">Join Z Chat</a></p>
+</main><script>
+async function sharePublicProfile(){
+ const link=window.location.href, status=document.getElementById('status');
+ try{
+  if(navigator.share){await navigator.share({title:document.title,text:'Check out this Z Chat profile',url:link});}
+  else if(navigator.clipboard && window.isSecureContext){await navigator.clipboard.writeText(link);status.textContent='Profile link copied!';}
+  else{window.prompt('Copy profile link:',link);}
+ }catch(e){if(e.name!=='AbortError')status.textContent='Unable to share this link.';}
+}
+</script></body></html>"""
 
 CHAT = """<!doctype html><html><head><title>Z Chat</title>""" + FAVICON + """
 <meta name="viewport" content="width=device-width,initial-scale=1"><script src="https://cdn.socket.io/4.8.1/socket.io.min.js"></script>
@@ -362,7 +406,20 @@ def profile():
             con.close()
             success = "Profile updated successfully!"
             user = get_user(username)
-    return render_template_string(PROFILE, user=user, photo=photo_url(user), error=error, success=success)
+    public_path = url_for("public_profile", username=username)
+    return render_template_string(PROFILE, user=user, photo=photo_url(user),
+                                  public_path=public_path, error=error, success=success)
+
+
+@app.route("/u/<username>")
+def public_profile(username):
+    user = get_user(username)
+    if not user:
+        return "Profile not found.", 404
+    photo = photo_url(user)
+    absolute_photo = request.url_root.rstrip("/") + photo
+    return render_template_string(PUBLIC_PROFILE, user=user, photo=photo,
+                                  absolute_photo=absolute_photo)
 
 
 @app.route("/chat")

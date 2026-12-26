@@ -18,7 +18,10 @@ UPLOAD_FOLDER = os.path.join("static", "uploads")
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 ALLOWED_EXTENSIONS = {"png", "jpg", "jpeg", "gif", "webp"}
 active_sessions = {}
-FAVICON = '<link rel="icon" type="image/jpeg" href="/static/logo.jpg">'
+FAVICON = '<link rel="icon" type="image/jpeg" href="/static/logo.jpg">' \
+    '<link rel="apple-touch-icon" href="/static/logo.jpg">' \
+    '<meta name="theme-color" content="#075e54">' \
+    '<link rel="manifest" href="/manifest.webmanifest">'
 
 if USE_POSTGRES:
     import psycopg2
@@ -249,7 +252,7 @@ else if(navigator.clipboard&&window.isSecureContext){await navigator.clipboard.w
 else window.prompt('Copy profile link:',link);}catch(e){if(e.name!=='AbortError')s.textContent='Unable to share this link.';}}</script></body></html>"""
 
 CHAT = r"""<!doctype html><html lang="en"><head><meta charset="UTF-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>Z Chat</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Z Chat</title>""" + FAVICON + """
 <script src="https://cdn.socket.io/4.8.1/socket.io.min.js"></script><style>
 *{box-sizing:border-box}body{margin:0;background:#eef2f7;font-family:Arial,sans-serif;color:#172033}
 header{height:60px;background:#075e54;color:white;display:flex;align-items:center;justify-content:space-between;padding:0 16px}
@@ -267,7 +270,7 @@ header a{color:white;text-decoration:none;margin-left:14px;font-size:14px}
 .user-menu button:hover{background:#eee}.chat{display:flex;flex-direction:column;min-width:0}
 .chat-head{height:65px;padding:10px 16px;border-bottom:1px solid #eee;display:flex;align-items:center;gap:10px}
 .chat-head strong{flex:1}.messages{flex:1;overflow-y:auto;padding:18px;background:#e9eff2;display:flex;flex-direction:column;gap:9px}
-.msg{max-width:78%;padding:10px 12px;border-radius:12px;background:white;overflow-wrap:anywhere;position:relative}
+.date-separator{align-self:center;background:#dce5e8;color:#43545a;padding:6px 13px;border-radius:9px;font-size:12px;margin:8px 0;box-shadow:0 1px 2px #0001}\n.msg{max-width:78%;padding:10px 12px;border-radius:12px;background:white;overflow-wrap:anywhere;position:relative}
 .msg.mine{align-self:flex-end;background:#d9fdd3}.msg small{display:block;color:#777;font-size:10px;margin-top:5px}
 .msg button{border:0;background:transparent;color:#777;cursor:pointer;font-size:11px;margin-left:8px}
 .send{display:flex;padding:12px;gap:8px;border-top:1px solid #eee}.send input{flex:1;min-width:0;padding:13px;border:1px solid #ddd;border-radius:22px;outline:none}
@@ -315,11 +318,37 @@ document.getElementById('messages').innerHTML='<div class="empty">Loading messag
 try{const d=await api('/api/state/'+encodeURIComponent(username));document.getElementById('chatStatus').textContent=d.online?'Online':'Offline';
 socket.emit('join_chat',{username});await loadMessages();await api('/api/action',{action:'read',username});loadChats();}
 catch(e){document.getElementById('messages').innerHTML='<div class="empty">'+esc(e.message)+'</div>';}}
-async function loadMessages(){if(!currentChat)return;try{const d=await api('/api/messages/'+encodeURIComponent(currentChat));const box=document.getElementById('messages');box.innerHTML='';lastMessageId=0;
+function messageDateInfo(raw){
+ const value=String(raw||'').trim();
+ if(!value)return null;
+ // Database timestamps without a timezone are stored as UTC.
+ const normalized=/[zZ]|[+-]\\d\\d:?\\d\\d$/.test(value)?value:value.replace(' ','T')+'Z';
+ const date=new Date(normalized);
+ if(Number.isNaN(date.getTime()))return null;
+ const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Dhaka',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(date);
+ const part=k=>parts.find(x=>x.type===k)?.value||'';
+ const key=part('year')+'-'+part('month')+'-'+part('day');
+ const todayParts=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Dhaka',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());
+ const today=todayParts.find(x=>x.type==='year').value+'-'+todayParts.find(x=>x.type==='month').value+'-'+todayParts.find(x=>x.type==='day').value;
+ const yesterdayDate=new Date(Date.now()-86400000);
+ const yp=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Dhaka',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(yesterdayDate);
+ const yesterday=yp.find(x=>x.type==='year').value+'-'+yp.find(x=>x.type==='month').value+'-'+yp.find(x=>x.type==='day').value;
+ let label;
+ if(key===today)label='Today';
+ else if(key===yesterday)label='Yesterday';
+ else label=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Dhaka',weekday:'long',day:'2-digit',month:'short',year:'numeric'}).format(date);
+ const time=new Intl.DateTimeFormat('en-US',{timeZone:'Asia/Dhaka',hour:'2-digit',minute:'2-digit',hour12:true}).format(date);
+ return {key,label,time};
+}
+let lastDisplayedDateKey=null;
+async function loadMessages(){if(!currentChat)return;try{const d=await api('/api/messages/'+encodeURIComponent(currentChat));const box=document.getElementById('messages');box.innerHTML='';lastMessageId=0;lastDisplayedDateKey=null;
 (d.messages||[]).forEach(m=>{appendMessage(m);});box.scrollTop=box.scrollHeight;}catch(e){document.getElementById('messages').innerHTML='<div class="empty">'+esc(e.message)+'</div>';}}
 function appendMessage(m){if(!m||!m.id||Number(m.id)<=lastMessageId)return;const box=document.getElementById('messages');const empty=box.querySelector('.empty');if(empty)empty.remove();
 lastMessageId=Math.max(lastMessageId,Number(m.id));const mine=!!m.mine;const div=document.createElement('div');div.className='msg'+(mine?' mine':'');div.dataset.id=m.id;
-div.innerHTML=`<span>${esc(m.message)}</span><small>${esc(m.created_at||'')}${mine?' <button type="button" class="delete-message">Delete for me</button>':''}</small>`;
+const dateInfo=messageDateInfo(m.created_at);
+if(dateInfo&&dateInfo.key!==lastDisplayedDateKey){const separator=document.createElement('div');separator.className='date-separator';separator.textContent=dateInfo.label;box.appendChild(separator);lastDisplayedDateKey=dateInfo.key;}
+const timeText=dateInfo?dateInfo.time:'';
+div.innerHTML=`<span>${esc(m.message)}</span><small>${esc(timeText)}${mine?' <button type="button" class="delete-message">Delete for me</button>':''}</small>`;
 const del=div.querySelector('.delete-message');if(del)del.onclick=async()=>{if(!confirm('এই মেসেজটি শুধু তোমার chat থেকে মুছবে?'))return;try{await api('/api/messages/delete',{message_id:m.id});div.remove()}catch(e){alert(e.message)}};
 box.appendChild(div);box.scrollTop=box.scrollHeight;}
 function sendMessage(e){e.preventDefault();const input=document.getElementById('messageInput'),message=input.value.trim();if(!currentChat||!message)return;
@@ -330,6 +359,24 @@ socket.on('connect',()=>{if(currentChat)socket.emit('join_chat',{username:curren
 document.addEventListener('click',e=>{if(!e.target.closest('.user-menu')&&!e.target.closest('.menu-btn'))document.querySelectorAll('.user-menu').forEach(m=>m.remove())});
 loadChats();
 </script></body></html>"""
+
+
+@app.route("/manifest.webmanifest")
+def web_manifest():
+    return jsonify({
+        "name": "Z Chat",
+        "short_name": "Z Chat",
+        "start_url": "/chat",
+        "display": "standalone",
+        "background_color": "#075e54",
+        "theme_color": "#075e54",
+        "icons": [{
+            "src": "/static/logo.jpg",
+            "sizes": "any",
+            "type": "image/jpeg",
+            "purpose": "any"
+        }]
+    })
 
 
 @app.route("/")

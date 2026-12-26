@@ -84,8 +84,16 @@ def init_db():
             blocked INTEGER NOT NULL DEFAULT 0,
             archived INTEGER NOT NULL DEFAULT 0,
             hidden INTEGER NOT NULL DEFAULT 0,
+            pinned INTEGER NOT NULL DEFAULT 0,
+            muted INTEGER NOT NULL DEFAULT 0,
             clear_before_id BIGINT NOT NULL DEFAULT 0,
             PRIMARY KEY(owner, other_user)
+        )""")
+        con.execute("ALTER TABLE chat_preferences ADD COLUMN IF NOT EXISTS pinned INTEGER NOT NULL DEFAULT 0")
+        con.execute("ALTER TABLE chat_preferences ADD COLUMN IF NOT EXISTS muted INTEGER NOT NULL DEFAULT 0")
+        con.execute("""CREATE TABLE IF NOT EXISTS user_reports(
+            id BIGSERIAL PRIMARY KEY, reporter TEXT NOT NULL, reported_user TEXT NOT NULL,
+            reason TEXT NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )""")
         con.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS display_name TEXT")
         con.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS bio TEXT")
@@ -112,8 +120,18 @@ def init_db():
             blocked INTEGER NOT NULL DEFAULT 0,
             archived INTEGER NOT NULL DEFAULT 0,
             hidden INTEGER NOT NULL DEFAULT 0,
+            pinned INTEGER NOT NULL DEFAULT 0,
+            muted INTEGER NOT NULL DEFAULT 0,
             clear_before_id INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY(owner, other_user)
+        )""")
+        pref_cols = {r["name"] for r in con.execute("PRAGMA table_info(chat_preferences)").fetchall()}
+        for name in ("pinned", "muted"):
+            if name not in pref_cols:
+                con.execute(f"ALTER TABLE chat_preferences ADD COLUMN {name} INTEGER NOT NULL DEFAULT 0")
+        con.execute("""CREATE TABLE IF NOT EXISTS user_reports(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, reporter TEXT NOT NULL, reported_user TEXT NOT NULL,
+            reason TEXT NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )""")
         cols = {r["name"] for r in con.execute("PRAGMA table_info(users)").fetchall()}
         for name in ("display_name", "bio", "photo"):
@@ -264,13 +282,14 @@ button{border:0;border-radius:9px;background:linear-gradient(90deg,#8b5cf6,#06b6
 <div class="header"><div class="brand"><img src="/static/logo.jpg"> Z CHAT</div><div><span>{{me.display_name or me.username}}</span><a href="/profile">Profile</a><a href="/logout">Logout</a></div></div>
 <div class="layout"><aside class="sidebar"><h3>Chats</h3><div class="tabs"><button onclick="showTab('active')">Chats</button><button onclick="showTab('archive')">Archive</button></div><div id="users"></div></aside>
 <main class="chat"><div class="chat-title"><strong id="chatTitle">Select a user to chat</strong>
-<div class="actions" id="chatActions" hidden><button onclick="chatAction('clear')">Delete Chat</button><button onclick="chatAction('hide')" class="muted">Delete User</button>
-<button onclick="chatAction('block')" class="danger" id="blockBtn">Block</button><button onclick="chatAction('archive')" class="muted" id="archiveBtn">Archive</button></div></div>
+<div class="actions" id="chatActions" hidden><button onclick="chatAction('clear')">Clear Chat</button><button onclick="chatAction('pin')" class="muted" id="pinBtn">Pin Chat</button>
+<button onclick="chatAction('mute')" class="muted" id="muteBtn">Mute</button><button onclick="chatAction('hide')" class="muted">Delete User</button>
+<button onclick="chatAction('block')" class="danger" id="blockBtn">Block</button><button onclick="chatAction('archive')" class="muted" id="archiveBtn">Archive</button><button onclick="chatAction('report')" class="danger">Report</button></div></div>
 <div class="messages" id="messages"><div class="notice">Select a user to start chatting.</div></div>
 <form class="send" onsubmit="sendMessage(event)"><input id="messageInput" placeholder="Write a message..." autocomplete="off"><button id="sendBtn">Send</button></form></main>
 <aside class="profile"><img src="{{my_photo}}" class="my-avatar"><h3>{{me.display_name or me.username}}</h3><p class="small">@{{me.username}}</p><p>{{me.bio or 'No bio yet.'}}</p><p class="status">● Account Active</p><a href="/profile">Edit Profile</a></aside></div>
 <script>
-const socket=io();const me={{me.username|tojson}};let currentUser=null;let activeTab='active';let currentState={blocked:false,archived:false};
+const socket=io();const me={{me.username|tojson}};let currentUser=null;let activeTab='active';let currentState={blocked:false,archived:false,pinned:false,muted:false};
 socket.on('connect',()=>socket.emit('join_chat',{username:me}));
 socket.on('connect_error',e=>console.error(e));
 function showTab(tab){
@@ -280,7 +299,7 @@ function showTab(tab){
   if(!list||!list.length){root.innerHTML='<div class="notice">No users found.</div>';return;}
   list.forEach(u=>{const el=document.createElement('div');el.className='user';el.dataset.username=u.username;el.dataset.display=u.display_name||u.username;
    const img=document.createElement('img');img.src=u.photo_url;const info=document.createElement('div');const name=document.createElement('div');name.textContent=u.display_name||u.username;
-   const status=document.createElement('div');status.className='status';status.textContent=u.online?'Online':'Offline';info.append(name,status);el.append(img,info);
+   const status=document.createElement('div');status.className='status';status.textContent=(u.pinned?'📌 Pinned · ':'')+(u.muted?'🔕 Muted · ':'')+(u.online?'Online':'Offline');info.append(name,status);el.append(img,info);
    el.addEventListener('click',()=>openChat(u.username,el));root.appendChild(el);
   });
  }).catch(err=>{console.error(err);root.innerHTML='<div class="notice">Could not load users. Refresh.</div>';});
@@ -290,20 +309,30 @@ function openChat(username,el){
  document.querySelectorAll('.user').forEach(x=>x.classList.remove('active'));el.classList.add('active');
  document.getElementById('chatActions').hidden=false;document.getElementById('messages').innerHTML='';
  fetch('/api/state/'+encodeURIComponent(username)).then(r=>r.json()).then(s=>{
-  if(!s.error){currentState=s;document.getElementById('blockBtn').textContent=s.blocked?'Unblock':'Block';document.getElementById('archiveBtn').textContent=s.archived?'Restore':'Archive';setBlocked(s.blocked);}
+  if(!s.error){currentState=s;document.getElementById('blockBtn').textContent=s.blocked?'Unblock':'Block';document.getElementById('archiveBtn').textContent=s.archived?'Restore':'Archive';
+    document.getElementById('pinBtn').textContent=s.pinned?'Unpin':'Pin Chat';
+    document.getElementById('muteBtn').textContent=s.muted?'Unmute':'Mute';setBlocked(s.blocked);}
  });
  socket.emit('load_messages',{other:username});
 }
 function setBlocked(value){document.getElementById('messageInput').disabled=value;document.getElementById('sendBtn').disabled=value;}
 function chatAction(action){
  if(!currentUser)return;
- const prompts={clear:'Delete your chat history with this user for your account?',hide:'Remove this user from your chat list?',block:currentState.blocked?'Unblock this user?':'Block this user?',archive:currentState.archived?'Restore this chat?':'Move this chat to Archive?'};
- if(!confirm(prompts[action]))return;
- fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({other:currentUser,action})}).then(r=>r.json()).then(d=>{
+ const prompts={clear:'Clear your chat history for your account only?',hide:'Remove this user from your chat list?',block:currentState.blocked?'Unblock this user?':'Block this user?',archive:currentState.archived?'Restore this chat?':'Move this chat to Archive?',pin:currentState.pinned?'Unpin this chat?':'Pin this chat to the top?',mute:currentState.muted?'Unmute this chat?':'Mute this chat?'};
+ let reason='';
+ if(action==='report'){reason=prompt('Why are you reporting this user?');if(!reason||!reason.trim())return;reason=reason.trim().slice(0,500);}
+ else if(!confirm(prompts[action]))return;
+ fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({other:currentUser,action,reason})}).then(r=>r.json()).then(d=>{
   if(!d.ok){alert(d.error||'Action failed');return;}
   if(action==='clear')document.getElementById('messages').innerHTML='';
   if(action==='hide'){currentUser=null;document.getElementById('chatTitle').textContent='Select a user to chat';document.getElementById('chatActions').hidden=true;document.getElementById('messages').innerHTML='';}
-  if(action==='block'||action==='archive'){currentState=d.state;document.getElementById('blockBtn').textContent=d.state.blocked?'Unblock':'Block';document.getElementById('archiveBtn').textContent=d.state.archived?'Restore':'Archive';setBlocked(d.state.blocked);}
+  if(action==='report'){alert('Report submitted. Thank you.');return;}
+  if(d.state){currentState=d.state;
+   document.getElementById('blockBtn').textContent=d.state.blocked?'Unblock':'Block';
+   document.getElementById('archiveBtn').textContent=d.state.archived?'Restore':'Archive';
+   document.getElementById('pinBtn').textContent=d.state.pinned?'Unpin':'Pin Chat';
+   document.getElementById('muteBtn').textContent=d.state.muted?'Unmute':'Mute';
+   setBlocked(d.state.blocked);}
   showTab(activeTab);
  });
 }
@@ -438,15 +467,15 @@ def api_chats():
     if not get_user(owner):
         return jsonify(error="Please log in."), 401
     con = get_db()
-    rows = con.execute("""SELECT u.username,u.display_name,u.photo,p.archived,p.hidden
+    rows = con.execute("""SELECT u.username,u.display_name,u.photo,p.archived,p.hidden,p.pinned,p.muted
         FROM users u LEFT JOIN chat_preferences p ON p.owner=? AND p.other_user=u.username
-        WHERE u.username<>? ORDER BY u.username""", (owner, owner)).fetchall()
+        WHERE u.username<>? ORDER BY COALESCE(p.pinned,0) DESC, u.username""", (owner, owner)).fetchall()
     active, archived = [], []
     online_users = set(active_sessions.values())
     for row in rows:
         item = {"username": row["username"], "display_name": row["display_name"] or row["username"],
                 "photo_url": url_for("static", filename="uploads/" + row["photo"]) if row["photo"] else url_for("static", filename="logo.jpg"),
-                "online": row["username"] in online_users}
+                "online": row["username"] in online_users, "pinned": bool(row["pinned"]), "muted": bool(row["muted"])}
         if row["hidden"]:
             continue
         (archived if row["archived"] else active).append(item)
@@ -464,7 +493,8 @@ def api_state(other):
         con.close()
         return jsonify(error="User not found."), 404
     p = pref(con, owner, other)
-    result = {"blocked": bool(p["blocked"]), "archived": bool(p["archived"])}
+    result = {"blocked": bool(p["blocked"]), "archived": bool(p["archived"]),
+              "pinned": bool(p["pinned"]), "muted": bool(p["muted"])}
     con.commit()
     con.close()
     return jsonify(result)
@@ -492,11 +522,23 @@ def api_action():
         con.execute("UPDATE chat_preferences SET blocked=? WHERE owner=? AND other_user=?", (0 if p["blocked"] else 1, owner, other))
     elif action == "archive":
         con.execute("UPDATE chat_preferences SET archived=? WHERE owner=? AND other_user=?", (0 if p["archived"] else 1, owner, other))
+    elif action == "pin":
+        con.execute("UPDATE chat_preferences SET pinned=? WHERE owner=? AND other_user=?", (0 if p["pinned"] else 1, owner, other))
+    elif action == "mute":
+        con.execute("UPDATE chat_preferences SET muted=? WHERE owner=? AND other_user=?", (0 if p["muted"] else 1, owner, other))
+    elif action == "report":
+        reason = data.get("reason", "")
+        if not isinstance(reason, str) or not reason.strip():
+            con.close()
+            return jsonify(ok=False, error="Please provide a report reason."), 400
+        con.execute("INSERT INTO user_reports(reporter,reported_user,reason) VALUES(?,?,?)",
+                    (owner, other, reason.strip()[:500]))
     else:
         con.close()
         return jsonify(ok=False, error="Unknown action."), 400
     updated = pref(con, owner, other)
-    state = {"blocked": bool(updated["blocked"]), "archived": bool(updated["archived"])}
+    state = {"blocked": bool(updated["blocked"]), "archived": bool(updated["archived"]),
+             "pinned": bool(updated["pinned"]), "muted": bool(updated["muted"])}
     con.commit()
     con.close()
     return jsonify(ok=True, state=state)
